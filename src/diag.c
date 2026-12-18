@@ -8,6 +8,7 @@
  */
 
 #include "diag.h"
+#include "util.h"
 #include "version.h"
 
 #include <fcntl.h>
@@ -32,7 +33,7 @@ static double mono_sec(void)
 {
     struct timespec ts;
 
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    clock_gettime(UTIL_CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec / 1000000000.0;
 }
 
@@ -53,7 +54,7 @@ void diag_note(const char* step)
 
     pthread_mutex_lock(&s_lock);
     if (!s_t0_set) {
-        clock_gettime(CLOCK_MONOTONIC, &s_t0);
+        clock_gettime(UTIL_CLOCK_MONOTONIC, &s_t0);
         s_t0_set = true;
         f = fopen(DIAG_BOOT_FILE, "w");
         if (f) {
