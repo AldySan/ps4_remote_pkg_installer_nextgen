@@ -5,6 +5,7 @@
  */
 #include "storage.h"
 #include "log.h"
+#include "util.h"
 
 #include <sys/statvfs.h>
 #include <time.h>
@@ -23,7 +24,7 @@ static double mono_sec(void)
 {
     struct timespec ts;
 
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    clock_gettime(UTIL_CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec / 1000000000.0;
 }
 

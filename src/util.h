@@ -53,3 +53,14 @@ void util_format_size(uint64_t bytes, char* out, size_t outsz);
 
 /* True if s starts with prefix. */
 bool util_starts_with(const char* s, const char* prefix);
+
+/*
+ * Clock id for clock_gettime() that never jumps or stalls. The PS4 kernel is
+ * FreeBSD: its CLOCK_MONOTONIC is 4, while the toolchain's musl header says 1,
+ * which FreeBSD reads as CLOCK_VIRTUAL (process CPU time, frozen while idle).
+ */
+#ifdef __PS4__
+#define UTIL_CLOCK_MONOTONIC 4
+#else
+#define UTIL_CLOCK_MONOTONIC CLOCK_MONOTONIC
+#endif
