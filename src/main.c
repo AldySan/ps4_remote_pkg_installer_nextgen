@@ -42,6 +42,22 @@
 
 size_t sceLibcHeapSize = 256 * 1024 * 1024;
 
+/*
+ * Leading fields of struct __libc in the toolchain's musl (src/internal/libc.h).
+ *
+ * malloc/free and the stdio open-file list only take their locks while
+ * threads_minus_1 is non-zero, and musl's own pthread_create is what raises
+ * it. On this toolchain pthread_create comes from libkernel, so the counter
+ * stays 0 and every thread walks the heap unlocked. See libc_enable_locks().
+ */
+struct libc_head {
+    int can_do_threads;
+    int threaded;
+    int secure;
+    volatile int threads_minus_1;
+};
+extern struct libc_head __libc __attribute__((visibility("hidden")));
+
 static SDL_Window* s_window = NULL;
 static SDL_Renderer* s_renderer = NULL;
 static bool s_ui_ok = false;   /* false = running headless (API only) */
@@ -163,10 +179,20 @@ static void ensure_user_service(void)
     }
 }
 
+/* Must run before the first thread exists. `threaded` stays 0 on purpose: it
+ * turns on per-FILE locks that read the owner id from musl's thread struct,
+ * which libkernel threads do not have. */
+static void libc_enable_locks(void)
+{
+    __libc.threads_minus_1 = 1;
+}
+
 int main(void)
 {
     int user_id = -1;
     sigjmp_buf fault_jb;
+
+    libc_enable_locks();
 
     /* Kernel log sink is always available; UDP sink activates when network is up. */
     dbglogger_init();
