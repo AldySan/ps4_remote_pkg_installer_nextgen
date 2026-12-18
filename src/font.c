@@ -153,6 +153,9 @@ int font_draw(SDL_Renderer* renderer, int x, int y, int scale,
     SDL_SetTextureAlphaMod(s_atlas, 255);
 
     while ((cp = utf8_next(&p)) != 0) {
+        if (cp == 0x2013 || cp == 0x2014) {
+            cp = '-';
+        }
         unsigned int c = (cp >= FONT_FIRST && cp <= FONT_LAST) ? (unsigned int)cp : '?';
         SDL_Rect src;
         SDL_Rect dst;
