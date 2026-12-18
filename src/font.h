@@ -34,5 +34,8 @@ int font_advance(int scale);
 /* Glyph height (cell height * scale). */
 int font_height(int scale);
 
+/* Rendered pixel width of a UTF-8 string at the given scale. */
+int font_text_width(int scale, const char* text);
+
 /* Truncates text to fit max_px at the given scale (appends ".." when cut). */
 void font_fit(char* text, size_t textsz, int max_px, int scale);
