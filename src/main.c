@@ -29,6 +29,7 @@
 
 #include <orbis/Pad.h>
 #include <orbis/Sysmodule.h>
+#include <orbis/SystemService.h>
 #include <orbis/_types/pad.h>
 #include <orbis/_types/sysmodule.h>
 #include <orbis/UserService.h>
@@ -140,6 +141,22 @@ static void draw_frame(void)
 {
     if (s_ui_ok) {
         ui_frame(s_renderer);
+    }
+}
+
+/* The shell terminates the process asynchronously. Fall back to returning
+ * from main if the service is unavailable, refuses the request or times out. */
+static void exit_to_shell(void)
+{
+    int ret;
+    int i;
+
+    if (!modules_is_loaded(ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE)) {
+        return;
+    }
+    ret = sceSystemServiceLoadExec("exit", NULL);
+    for (i = 0; ret >= 0 && i < 100; ++i) { /* 10 s max */
+        usleep(100 * 1000);
     }
 }
 
@@ -381,9 +398,12 @@ int main(void)
     if (s_user_service_owned) {
         sceUserServiceTerminate();
     }
-    modules_unload();
 
+    /* server_stop() gives connection threads up to 5 s to finish. They may
+     * still be using libSceNet or libSceHttp, and LoadExec needs SystemService.
+     * Let the kernel reclaim the modules with the process. */
     dbglogger_stop();
+    exit_to_shell();
 
     return 0;
 }
