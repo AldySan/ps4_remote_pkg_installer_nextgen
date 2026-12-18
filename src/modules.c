@@ -3,7 +3,7 @@
  * Copyright (c) 2025-present AldySan and contributors.
  * Licensed under the GNU General Public License v3.0. See LICENSE for details.
  *
- * System module load/unload (mirrors the original application).
+ * System module loading and availability checks.
  *
  * Loading is fail-soft: an Orbis stub for a module that failed to load
  * never resolves, and calling into it hangs the process until the system
@@ -31,7 +31,6 @@ static const uint32_t s_module_ids[] = {
 };
 
 static bool s_module_loaded[sizeof(s_module_ids) / sizeof(s_module_ids[0])];
-static bool s_any_unload = false;
 
 bool modules_load(void)
 {
@@ -46,7 +45,6 @@ bool modules_load(void)
             all_loaded = false;
         } else {
             s_module_loaded[i] = true;
-            s_any_unload = true;
         }
     }
 
@@ -63,27 +61,4 @@ bool modules_is_loaded(uint32_t module_id)
         }
     }
     return false;
-}
-
-void modules_unload(void)
-{
-    size_t i;
-
-    if (!s_any_unload) {
-        return;
-    }
-
-    for (i = sizeof(s_module_ids) / sizeof(s_module_ids[0]); i-- > 0; ) {
-        if (!s_module_loaded[i]) {
-            continue;
-        }
-        int ret = sceSysmoduleUnloadModuleInternal(s_module_ids[i]);
-        if (ret != 0) {
-            LOG_ERROR("sceSysmoduleUnloadModuleInternal(0x%08X) failed: 0x%08X",
-                      s_module_ids[i], ret);
-        }
-        s_module_loaded[i] = false;
-    }
-
-    s_any_unload = false;
 }
