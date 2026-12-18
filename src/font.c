@@ -85,9 +85,62 @@ int font_height(int scale)
     return FONT_CELL_H * scale;
 }
 
+/* Decodes one UTF-8 codepoint and advances *p past it. */
+static uint32_t utf8_next(const char** p)
+{
+    const unsigned char* s = (const unsigned char*)*p;
+    uint32_t cp;
+
+    if (!s || !*s) {
+        return 0;
+    }
+    if (s[0] < 0x80) {
+        *p += 1;
+        return s[0];
+    }
+    if ((s[0] & 0xE0) == 0xC0 && (s[1] & 0xC0) == 0x80) {
+        cp = ((uint32_t)(s[0] & 0x1F) << 6) | (uint32_t)(s[1] & 0x3F);
+        *p += 2;
+        return cp;
+    }
+    if ((s[0] & 0xF0) == 0xE0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) {
+        cp = ((uint32_t)(s[0] & 0x0F) << 12) | ((uint32_t)(s[1] & 0x3F) << 6) |
+             (uint32_t)(s[2] & 0x3F);
+        *p += 3;
+        return cp;
+    }
+    if ((s[0] & 0xF8) == 0xF0 && (s[1] & 0xC0) == 0x80 &&
+        (s[2] & 0xC0) == 0x80 && (s[3] & 0xC0) == 0x80) {
+        *p += 4;
+        return '?';
+    }
+    *p += 1;
+    return '?';
+}
+
+int font_text_width(int scale, const char* text)
+{
+    const char* p = text;
+    int chars = 0;
+
+    if (!text) {
+        return 0;
+    }
+    if (scale <= 0) {
+        scale = FONT_SCALE_DEFAULT;
+    }
+    while (utf8_next(&p) != 0) {
+        ++chars;
+    }
+    return chars * FONT_CELL_W * scale;
+}
+
 int font_draw(SDL_Renderer* renderer, int x, int y, int scale,
               uint32_t color, const char* text)
 {
+    const char* p = text;
+    uint32_t cp;
+
     if (!s_atlas || !text) {
         return x;
     }
@@ -99,15 +152,12 @@ int font_draw(SDL_Renderer* renderer, int x, int y, int scale,
                            (Uint8)((color >> 8) & 0xFF), (Uint8)(color & 0xFF));
     SDL_SetTextureAlphaMod(s_atlas, 255);
 
-    for (; *text; ++text) {
-        unsigned char c = (unsigned char)*text;
+    while ((cp = utf8_next(&p)) != 0) {
+        unsigned int c = (cp >= FONT_FIRST && cp <= FONT_LAST) ? (unsigned int)cp : '?';
         SDL_Rect src;
         SDL_Rect dst;
 
-        if (c < FONT_FIRST || c > FONT_LAST) {
-            c = '?';
-        }
-        src.x = (c - FONT_FIRST) * FONT_CELL_W;
+        src.x = (int)(c - FONT_FIRST) * FONT_CELL_W;
         src.y = 0;
         src.w = FONT_CELL_W;
         src.h = FONT_CELL_H;
@@ -138,28 +188,58 @@ int font_drawf(SDL_Renderer* renderer, int x, int y, int scale,
 
 void font_fit(char* text, size_t textsz, int max_px, int scale)
 {
+    const char* p;
+    const char* cut = NULL;
     size_t max_chars;
-    size_t len;
+    size_t count = 0;
+    size_t keep;
 
     if (!text || textsz == 0) {
         return;
     }
-    max_chars = (size_t)(max_px / font_advance(scale));
-    /* max_px is derived from layout arithmetic, not from the buffer size:
-     * clamp it so the ".." overwrite below can never run past text. (A
-     * max_chars > textsz would also underflow the snprintf size and
-     * write out of bounds; negative max_px lands here as a huge value.) */
-    if (max_chars > textsz - 1) {
-        max_chars = textsz - 1;
+    if (max_px <= 0) {
+        text[0] = '\0';
+        return;
     }
-    len = strlen(text);
-    if (len <= max_chars) {
+    max_chars = (size_t)(max_px / font_advance(scale));
+    if (max_chars == 0) {
+        text[0] = '\0';
+        return;
+    }
+    p = text;
+    while (utf8_next(&p) != 0) {
+        ++count;
+    }
+    if (count <= max_chars) {
         return;
     }
     if (max_chars <= 2) {
-        text[0] = '.';
-        text[1] = '\0';
+        if (textsz >= 2) {
+            text[0] = '.';
+            text[1] = '\0';
+        } else {
+            text[0] = '\0';
+        }
         return;
     }
-    snprintf(text + max_chars - 2, textsz - max_chars + 2, "..");
+    keep = max_chars - 2;
+    p = text;
+    count = 0;
+    cut = text;
+    while (count < keep && utf8_next(&p) != 0) {
+        ++count;
+        cut = p;
+    }
+    if ((size_t)(cut - text) + 3 <= textsz) {
+        size_t off = (size_t)(cut - text);
+        text[off] = '.';
+        text[off + 1] = '.';
+        text[off + 2] = '\0';
+    } else if (textsz >= 3) {
+        text[textsz - 3] = '.';
+        text[textsz - 2] = '.';
+        text[textsz - 1] = '\0';
+    } else {
+        text[0] = '\0';
+    }
 }

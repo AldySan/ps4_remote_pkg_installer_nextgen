@@ -2,7 +2,7 @@
 """
 Remote PKG Installer NextGen bitmap font generator.
 
-Renders ASCII 32..126 into a packed 1-bit-per-pixel glyph table
+Renders Latin-1 32..255 into a packed 1-bit-per-pixel glyph table
 (cell 12x21, font size 15, monospace) and emits src/font_data.h.
 
 The runtime (src/font.c) expands the packed bits into an ARGB8888
@@ -21,12 +21,13 @@ CELL_W = 12
 CELL_H = 21
 FONT_SIZE = 15
 FIRST = 32
-LAST = 126
+LAST = 255
 
 FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    r"C:\Windows\Fonts\consola.ttf",
 ]
 
 
@@ -69,13 +70,13 @@ def main():
     lines.append(" * Copyright (c) 2025-present AldySan and contributors.")
     lines.append(" * Licensed under the GNU General Public License v3.0. See LICENSE for details.")
     lines.append(" *")
-    lines.append(" * GENERATED FILE: bitmap font (ASCII 32..126, 12x21 cells, 1bpp).")
+    lines.append(" * GENERATED FILE: bitmap font (Latin-1 32..255, 12x21 cells, 1bpp).")
     lines.append(" * Regenerate with: python3 tools/gen_font.py")
     lines.append(" */")
     lines.append("#pragma once")
     lines.append("")
     lines.append("#define FONT_FIRST 0x20")
-    lines.append("#define FONT_LAST 0x7E")
+    lines.append("#define FONT_LAST 0xFF")
     lines.append("#define FONT_CELL_W %d" % CELL_W)
     lines.append("#define FONT_CELL_H %d" % CELL_H)
     lines.append("")

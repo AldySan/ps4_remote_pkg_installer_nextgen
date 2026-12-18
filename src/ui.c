@@ -7,6 +7,7 @@
 #include "diag.h"
 #include "font.h"
 #include "icon.h"
+#include "i18n.h"
 #include "installer.h"
 #include "log.h"
 #include "netmon.h"
@@ -43,8 +44,9 @@
 #define UI_SCALE_SM  1
 #define UI_W         1920
 #define UI_H         1080
+#define UI_PAD       96   /* 5% horizontal safe margin for TV overscan */
 
-#define UI_HEADER_H  84
+#define UI_HEADER_H  92
 #define UI_STATUS_H  64
 #define UI_FOOTER_H  56
 #define UI_CARD_H    140
@@ -55,7 +57,7 @@
 /* Pkg info presentation. */
 #define UI_ICON_BOX     96   /* icon box in a card */
 #define UI_ICON_BIG     128  /* icon box in the details panel */
-#define UI_DETAIL_H     168  /* expandable details panel height */
+#define UI_DETAIL_H     208  /* expandable details panel height */
 #define UI_ICON_CACHE   16   /* decoded icon textures kept around */
 
 static int s_selected = 0;
@@ -126,14 +128,14 @@ static const char* state_name(task_state_t state)
     switch (state) {
         case TASK_STATE_PENDING: return "PENDING";
         case TASK_STATE_PREPARING: return "PREPARING";
-        case TASK_STATE_REGISTERED: return "STARTING";
-        case TASK_STATE_RUNNING: return "DOWNLOADING";
-        case TASK_STATE_PAUSED: return "PAUSED";
-        case TASK_STATE_COMPLETED: return "COMPLETED";
-        case TASK_STATE_ALREADY_INSTALLED: return "INSTALLED";
-        case TASK_STATE_FAILED: return "FAILED";
-        case TASK_STATE_STOPPED: return "STOPPED";
-        default: return "UNKNOWN";
+        case TASK_STATE_REGISTERED: return i18n_tr(STR_STATE_REGISTERED);
+        case TASK_STATE_RUNNING: return i18n_tr(STR_STATE_DOWNLOADING);
+        case TASK_STATE_PAUSED: return i18n_tr(STR_STATE_PAUSED);
+        case TASK_STATE_COMPLETED: return i18n_tr(STR_STATE_COMPLETED);
+        case TASK_STATE_ALREADY_INSTALLED: return i18n_tr(STR_STATE_INSTALLED);
+        case TASK_STATE_FAILED: return i18n_tr(STR_STATE_FAILED);
+        case TASK_STATE_STOPPED: return i18n_tr(STR_STATE_STOPPED);
+        default: return i18n_tr(STR_STATE_UNKNOWN);
     }
 }
 
@@ -143,11 +145,11 @@ static const char* error_hint(int error)
 {
     switch ((uint32_t)error) {
         case 0x80990088u: /* SCE_BGFT_ERROR_SAME_APPLICATION_ALREADY_INSTALLED (bgft.h) */
-            return "Already installed";
+            return i18n_tr(STR_ERR_ALREADY_INSTALLED);
         case 0x80010002u: /* ENXIO: BGFT not initialized / no foreground user (bgft.c) */
-            return "Transfer service unavailable";
+            return i18n_tr(STR_ERR_BGFT_UNAVAILABLE);
         case 0x80010016u: /* EINVAL: action not valid for this transfer state */
-            return "Not valid in this state";
+            return i18n_tr(STR_ERR_INVALID_STATE);
         default:
             return NULL;
     }
@@ -349,13 +351,13 @@ static void draw_header(SDL_Renderer* r)
     fill_rect(r, 0, 0, UI_W, UI_HEADER_H, COL_PANEL);
     fill_rect(r, 0, UI_HEADER_H - 3, UI_W, 3, 0x39, 0xD2, 0xC0, 0xFF);
 
-    font_draw(r, 48, 22, UI_SCALE, TXT_ACCENT, "REMOTE PKG INSTALLER");
-    font_draw(r, 48 + 21 * font_advance(UI_SCALE), 22, UI_SCALE, TXT_TEXT, " NEXTGEN");
+    font_draw(r, UI_PAD, 38, UI_SCALE, TXT_ACCENT, "REMOTE PKG INSTALLER");
+    font_draw(r, UI_PAD + 21 * font_advance(UI_SCALE), 38, UI_SCALE, TXT_TEXT, " NEXTGEN");
 
     {
         char ver[32];
         snprintf(ver, sizeof(ver), "v%s", APP_VERSION);
-        font_draw(r, UI_W - 48 - (int)strlen(ver) * font_advance(UI_SCALE_SM), 34,
+        font_draw(r, UI_W - UI_PAD - font_text_width(UI_SCALE_SM, ver), 48,
                   UI_SCALE_SM, TXT_DIM, ver);
     }
 }
@@ -363,36 +365,58 @@ static void draw_header(SDL_Renderer* r)
 static void draw_status(SDL_Renderer* r)
 {
     char ip[16];
+    char net_line[64];
     char free_str[32];
+    char free_lbl[48];
+    char jobs_lbl[32];
     uint64_t free_b = 0;
     int y = UI_HEADER_H;
     int jobs = taskman_count();
+    int adv = font_advance(UI_SCALE);
+    int jobs_x;
+    int free_x;
+    int net_max_w;
 
     fill_rect(r, 0, y, UI_W, UI_STATUS_H, COL_PANEL2);
     draw_rect(r, 0, y, UI_W, UI_STATUS_H, COL_BORDER);
-
-    if (netmon_is_up() && netmon_get_ip(ip, sizeof(ip))) {
-        font_draw(r, 48, y + 20, UI_SCALE, TXT_DIM, "NET ");
-        font_drawf(r, 48 + 4 * font_advance(UI_SCALE), y + 20, UI_SCALE, TXT_TEXT,
-                   "%s:%d", ip, server_port());
-        if (server_is_running()) {
-            font_draw(r, 48 + 24 * font_advance(UI_SCALE), y + 20, UI_SCALE,
-                      TXT_GREEN, " [ONLINE]");
-        }
-    } else {
-        font_draw(r, 48, y + 20, UI_SCALE, TXT_DIM, "NET ");
-        font_draw(r, 48 + 4 * font_advance(UI_SCALE), y + 20, UI_SCALE,
-                  TXT_YELLOW, "OFFLINE - waiting for link...");
-    }
 
     if (storage_get_free(&free_b)) {
         util_format_size(free_b, free_str, sizeof(free_str));
     } else {
         snprintf(free_str, sizeof(free_str), "n/a");
     }
-    font_drawf(r, 1180, y + 20, UI_SCALE, TXT_DIM, "FREE %s", free_str);
+    snprintf(free_lbl, sizeof(free_lbl), "%s %s", i18n_tr(STR_FREE), free_str);
+    snprintf(jobs_lbl, sizeof(jobs_lbl), "%s %d", i18n_tr(STR_JOBS), jobs);
 
-    font_drawf(r, 1500, y + 20, UI_SCALE, TXT_DIM, "JOBS %d", jobs);
+    jobs_x = UI_W - UI_PAD - font_text_width(UI_SCALE, jobs_lbl);
+    free_x = jobs_x - 48 - font_text_width(UI_SCALE, free_lbl);
+    net_max_w = free_x - UI_PAD - 48;
+
+    if (netmon_is_up() && netmon_get_ip(ip, sizeof(ip))) {
+        const char* net_k = i18n_tr(STR_NET);
+        const char* on_lbl = i18n_tr(STR_NET_ONLINE);
+        int ex = font_draw(r, UI_PAD, y + 11, UI_SCALE, TXT_DIM, net_k);
+        snprintf(net_line, sizeof(net_line), "%s:%d", ip, server_port());
+        font_fit(net_line, sizeof(net_line),
+                 net_max_w - font_text_width(UI_SCALE, net_k) -
+                     (server_is_running() ? font_text_width(UI_SCALE, on_lbl) : 0),
+                 UI_SCALE);
+        ex = font_draw(r, ex, y + 11, UI_SCALE, TXT_TEXT, net_line);
+        if (server_is_running()) {
+            font_draw(r, ex, y + 11, UI_SCALE, TXT_GREEN, on_lbl);
+        }
+    } else {
+        const char* net_k = i18n_tr(STR_NET);
+        int ex = font_draw(r, UI_PAD, y + 11, UI_SCALE, TXT_DIM, net_k);
+        snprintf(net_line, sizeof(net_line), "%s", i18n_tr(STR_NET_OFFLINE));
+        font_fit(net_line, sizeof(net_line),
+                 net_max_w - font_text_width(UI_SCALE, net_k), UI_SCALE);
+        font_draw(r, ex, y + 11, UI_SCALE, TXT_YELLOW, net_line);
+    }
+
+    (void)adv;
+    font_draw(r, free_x, y + 11, UI_SCALE, TXT_DIM, free_lbl);
+    font_draw(r, jobs_x, y + 11, UI_SCALE, TXT_DIM, jobs_lbl);
 }
 
 static int draw_card(SDL_Renderer* r, const task_info_t* t, int y, bool selected,
@@ -406,8 +430,8 @@ static int draw_card(SDL_Renderer* r, const task_info_t* t, int y, bool selected
     char ver_str[24];
     uint32_t state_col = state_text_color(t->state);
     int sr, sg, sb;
-    int x = 48;
-    int w = UI_W - 96;
+    int x = UI_PAD;
+    int w = UI_W - 2 * UI_PAD;
     int bar_y;
     int bar_w;
     int i;
@@ -432,12 +456,12 @@ static int draw_card(SDL_Renderer* r, const task_info_t* t, int y, bool selected
     draw_icon_box(r, icon_tex, icon_w, icon_h, x + 16, y + 22, UI_ICON_BOX);
 
     /* Title + state. */
-    snprintf(title, sizeof(title), "%s", t->title[0] ? t->title : "(untitled)");
-    font_fit(title, sizeof(title), w - (tx - x) - 500, UI_SCALE);
+    snprintf(title, sizeof(title), "%s", t->title[0] ? t->title : i18n_tr(STR_UNTITLED));
+    font_fit(title, sizeof(title), w - (tx - x) - 540, UI_SCALE);
     font_draw(r, tx, y + 12, UI_SCALE, TXT_TEXT, title);
     {
         const char* st = state_name(t->state);
-        font_draw(r, x + w - 24 - (int)strlen(st) * font_advance(UI_SCALE),
+        font_draw(r, x + w - 24 - font_text_width(UI_SCALE, st),
                   y + 12, UI_SCALE, state_col, st);
     }
 
@@ -452,12 +476,12 @@ static int draw_card(SDL_Renderer* r, const task_info_t* t, int y, bool selected
              t->content_id[0] ? t->content_id : "-",
              t->is_patch ? "  [PATCH]" : "",
              ver_str, size_str, t->id);
-    font_fit(line, sizeof(line), w - (tx - x) - 480, UI_SCALE_SM);
+    font_fit(line, sizeof(line), w - (tx - x) - 540, UI_SCALE_SM);
     font_draw(r, tx, y + 60, UI_SCALE_SM, TXT_DIM, line);
 
     /* Progress bar. */
     bar_y = y + 92;
-    bar_w = w - (tx - x) - 460;
+    bar_w = w - (tx - x) - 520;
     fill_rect(r, tx, bar_y, bar_w, 18, COL_TRACK);
     if (t->percent > 0) {
         int fill_w = (bar_w * t->percent) / 100;
@@ -470,18 +494,17 @@ static int draw_card(SDL_Renderer* r, const task_info_t* t, int y, bool selected
         }
     }
 
-    /* Stats: the live figures at full size for couch reading. */
+    /* Stats: live figures aligned cleanly clear of the right-edge state label. */
     format_speed(t->speed_bps, speed_str, sizeof(speed_str));
     format_eta(t->rest_sec_total, eta_str, sizeof(eta_str));
-    font_drawf(r, tx + bar_w + 24, y + 10, UI_SCALE, TXT_TEXT,
+    font_drawf(r, tx + bar_w + 24, y + 12, UI_SCALE, TXT_TEXT,
                "%d%%", t->percent);
     font_draw(r, tx + bar_w + 24, y + 54, UI_SCALE, TXT_TEXT, speed_str);
-    font_draw(r, tx + bar_w + 24, y + 98, UI_SCALE, TXT_DIM, eta_str);
+    font_draw(r, tx + bar_w + 24, y + 94, UI_SCALE, TXT_DIM, eta_str);
 
-    if (selected) {
-        font_draw(r, tx, y + UI_CARD_H - 6, UI_SCALE_SM, TXT_DIM,
-                  "X pause/resume   O stop   [ ] re-transfer   TRI details");
-    }
+    /* Selected card controls are already shown in the footer bar to avoid
+     * clipping past the card border into the details panel. */
+    (void)selected;
 
     if (!expanded) {
         return UI_CARD_H;
@@ -491,44 +514,53 @@ static int draw_card(SDL_Renderer* r, const task_info_t* t, int y, bool selected
     {
         char val[600];
         char title_id[24];
+        const char* cid_k = i18n_tr(STR_KV_CONTENT_ID);
+        const char* type_k = i18n_tr(STR_KV_TYPE);
+        const char* src_k = i18n_tr(STR_KV_SOURCE);
         int dy = y + UI_CARD_H;
         int dx = x + UI_ICON_BIG + 48;
         int dw = w - (dx - x) - 24;
         int col_w = (dw - 32) / 2;
         int x2 = dx + col_w + 32;
         int ry = dy + 16;
+        int ry_left;
+        int ry_right;
 
         fill_rect(r, x, dy, w, UI_DETAIL_H, COL_PANEL);
         draw_rect(r, x, dy, w, UI_DETAIL_H, COL_BORDER);
 
-        draw_icon_box(r, icon_tex, icon_w, icon_h, x + 24, dy + 20, UI_ICON_BIG);
+        draw_icon_box(r, icon_tex, icon_w, icon_h, x + 24,
+                      dy + (UI_DETAIL_H - UI_ICON_BIG) / 2, UI_ICON_BIG);
 
         /* Left column. */
         snprintf(val, sizeof(val), "%s", t->app_ver[0] ? t->app_ver : "-");
-        ry = draw_kv(r, dx, ry, "VERSION", val, TXT_TEXT);
+        ry = draw_kv(r, dx, ry, i18n_tr(STR_KV_VERSION), val, TXT_TEXT);
         title_id_from_content_id(t->content_id, title_id, sizeof(title_id));
         snprintf(val, sizeof(val), "%s", title_id[0] ? title_id : "-");
-        ry = draw_kv(r, dx, ry, "TITLE ID", val, TXT_TEXT);
+        ry = draw_kv(r, dx, ry, i18n_tr(STR_KV_TITLE_ID), val, TXT_TEXT);
         snprintf(val, sizeof(val), "%s", t->content_id[0] ? t->content_id : "-");
-        font_fit(val, sizeof(val), col_w - 10 * font_advance(UI_SCALE_SM) - 14,
-                 UI_SCALE_SM);
-        ry = draw_kv(r, dx, ry, "CONTENT ID", val, TXT_TEXT);
+        font_fit(val, sizeof(val),
+                 col_w - font_text_width(UI_SCALE_SM, cid_k) - 14, UI_SCALE_SM);
+        ry = draw_kv(r, dx, ry, cid_k, val, TXT_TEXT);
         snprintf(val, sizeof(val), "%s%s",
                  t->content_type[0] ? t->content_type : "-",
-                 t->is_patch ? "  (patch)" : "");
-        draw_kv(r, dx, ry, "TYPE", val, TXT_TEXT);
+                 t->is_patch ? i18n_tr(STR_PATCH_TAG) : "");
+        font_fit(val, sizeof(val),
+                 col_w - font_text_width(UI_SCALE_SM, type_k) - 14, UI_SCALE_SM);
+        ry_left = draw_kv(r, dx, ry, type_k, val, TXT_TEXT);
 
         /* Right column. */
         ry = dy + 16;
-        ry = draw_kv(r, x2, ry, "SIZE", size_str, TXT_TEXT);
+        ry = draw_kv(r, x2, ry, i18n_tr(STR_KV_SIZE), size_str, TXT_TEXT);
         util_format_size(t->transferred_total, val, sizeof(val));
-        ry = draw_kv(r, x2, ry, "TRANSFERRED", val, TXT_TEXT);
+        ry = draw_kv(r, x2, ry, i18n_tr(STR_KV_TRANSFERRED), val, TXT_TEXT);
         snprintf(val, sizeof(val), "%s   eta %s", speed_str, eta_str);
-        ry = draw_kv(r, x2, ry, "SPEED", val, TXT_TEXT);
-        draw_kv(r, x2, ry, "STATE", state_name(t->state), state_col);
+        ry = draw_kv(r, x2, ry, i18n_tr(STR_KV_SPEED), val, TXT_TEXT);
+        ry_right = draw_kv(r, x2, ry, i18n_tr(STR_KV_STATE),
+                           state_name(t->state), state_col);
 
-        /* Source URL (full width) + error when present. */
-        ry += 6;
+        /* Source URL (full width) below the taller column, then error row. */
+        ry = (ry_left > ry_right ? ry_left : ry_right) + 6;
         snprintf(val, sizeof(val), "%s", t->url[0] ? t->url : "-");
         if (t->piece_count > 1) {
             char more[48];
@@ -536,28 +568,26 @@ static int draw_card(SDL_Renderer* r, const task_info_t* t, int y, bool selected
             strncat(val, more, sizeof(val) - strlen(val) - 1);
         }
         font_fit(val, sizeof(val),
-                 dw - 14 * font_advance(UI_SCALE_SM) - (t->error ? 480 : 0),
-                 UI_SCALE_SM);
-        font_draw(r, dx, ry, UI_SCALE_SM, TXT_DIM, "SOURCE");
-        font_draw(r, dx + 14 * font_advance(UI_SCALE_SM), ry, UI_SCALE_SM,
-                  TXT_TEXT, val);
+                 dw - font_text_width(UI_SCALE_SM, src_k) - 14, UI_SCALE_SM);
+        ry = draw_kv(r, dx, ry, src_k, val, TXT_TEXT);
 
         if (t->error) {
             const char* hint = error_hint(t->error);
             char hex_str[16];
-            char err_str[24];
+            char err_str[32];
             int adv = font_advance(UI_SCALE_SM);
-            int ey = dy + UI_DETAIL_H - font_height(UI_SCALE_SM) - 12;
+            int ey = ry;
 
             snprintf(hex_str, sizeof(hex_str), "0x%08X", (uint32_t)t->error);
             if (hint) {
-                int total = (int)(strlen(hint) + 1 + strlen(hex_str)) * adv;
+                int total = font_text_width(UI_SCALE_SM, hint) + adv +
+                            font_text_width(UI_SCALE_SM, hex_str);
                 font_draw(r, x + w - 24 - total, ey, UI_SCALE_SM, TXT_RED, hint);
-                font_draw(r, x + w - 24 - (int)strlen(hex_str) * adv, ey,
+                font_draw(r, x + w - 24 - font_text_width(UI_SCALE_SM, hex_str), ey,
                           UI_SCALE_SM, TXT_DIM, hex_str);
             } else {
-                snprintf(err_str, sizeof(err_str), "ERROR %s", hex_str);
-                font_draw(r, x + w - 24 - (int)strlen(err_str) * adv, ey,
+                snprintf(err_str, sizeof(err_str), "%s %s", i18n_tr(STR_ERROR_LABEL), hex_str);
+                font_draw(r, x + w - 24 - font_text_width(UI_SCALE_SM, err_str), ey,
                           UI_SCALE_SM, TXT_RED, err_str);
             }
         }
@@ -570,7 +600,9 @@ static void draw_jobs(SDL_Renderer* r)
     struct ui_jobs* const jobs = ui_snapshot();
     int y = UI_HEADER_H + UI_STATUS_H + 20;
     int log_h = UI_LOG_LINES * (font_height(UI_SCALE_SM) + 6) + 34;
-    int area_bottom = UI_H - UI_FOOTER_H - log_h - 12 - 20;
+    int log_y = UI_H - UI_FOOTER_H - log_h - 12;
+    int nav_y = log_y - font_height(UI_SCALE_SM) - 8;
+    int area_bottom = nav_y - 8;
     int card_h = UI_CARD_H + (s_details ? UI_DETAIL_H : 0);
     int visible = (area_bottom - y) / (card_h + UI_CARD_GAP + 16);
     int i;
@@ -591,12 +623,14 @@ static void draw_jobs(SDL_Renderer* r)
 
     if (jobs->count == 0) {
         int line_h = font_height(UI_SCALE) + 18;
-        font_draw(r, 48, y + 12, UI_SCALE, TXT_DIM, "No transfers yet.");
-        font_draw(r, 48, y + 12 + line_h, UI_SCALE, TXT_DIM,
-                  "Send installs from any device on this network:");
-        font_draw(r, 48, y + 12 + 2 * line_h, UI_SCALE, TXT_ACCENT,
+        int sm_y = y + 12 + 2 * line_h + 6;
+        int sm_h = font_height(UI_SCALE_SM) + 12;
+        font_draw(r, UI_PAD, y + 12, UI_SCALE, TXT_DIM, i18n_tr(STR_EMPTY_TITLE));
+        font_draw(r, UI_PAD, y + 12 + line_h, UI_SCALE, TXT_DIM,
+                  i18n_tr(STR_EMPTY_HINT));
+        font_draw(r, UI_PAD, sm_y, UI_SCALE_SM, TXT_ACCENT,
                   "  curl http://<PS4-IP>:12800/api/v2/system");
-        font_draw(r, 48, y + 12 + 3 * line_h, UI_SCALE, TXT_ACCENT,
+        font_draw(r, UI_PAD, sm_y + sm_h, UI_SCALE_SM, TXT_ACCENT,
                   "  curl http://<PS4-IP>:12800/api/install --data "
                   "'{\"type\":\"direct\",\"packages\":[\"http://<PC>/game.pkg\"]}'");
         return;
@@ -612,9 +646,9 @@ static void draw_jobs(SDL_Renderer* r)
         char nav[64];
         int shown = (s_scroll + visible < jobs->count) ? s_scroll + visible
                                                         : jobs->count;
-        snprintf(nav, sizeof(nav), "%d-%d of %d", s_scroll + 1, shown, jobs->count);
-        font_draw(r, UI_W - 48 - (int)strlen(nav) * font_advance(UI_SCALE_SM),
-                  UI_H - UI_FOOTER_H - 26, UI_SCALE_SM, TXT_DIM, nav);
+        snprintf(nav, sizeof(nav), i18n_tr(STR_RANGE_OF), s_scroll + 1, shown, jobs->count);
+        font_draw(r, UI_W - UI_PAD - font_text_width(UI_SCALE_SM, nav),
+                  nav_y, UI_SCALE_SM, TXT_DIM, nav);
     }
 }
 
@@ -628,23 +662,23 @@ static void draw_logs(SDL_Renderer* r)
     int y = UI_H - UI_FOOTER_H - log_h - 12;
     int i;
 
-    fill_rect(r, 48, y, UI_W - 96, log_h, COL_PANEL);
-    draw_rect(r, 48, y, UI_W - 96, log_h, COL_BORDER);
+    fill_rect(r, UI_PAD, y, UI_W - 2 * UI_PAD, log_h, COL_PANEL);
+    draw_rect(r, UI_PAD, y, UI_W - 2 * UI_PAD, log_h, COL_BORDER);
 
-    font_draw(r, 64, y + 10, UI_SCALE_SM, TXT_ACCENT, "ACTIVITY LOG");
+    font_draw(r, UI_PAD + 16, y + 10, UI_SCALE_SM, TXT_ACCENT, i18n_tr(STR_ACTIVITY_LOG));
 
     y += 36;
     for (i = first; i < count; ++i) {
         if (!log_ring_get(i, entry, sizeof(entry))) {
             break;
         }
-        font_fit(entry, sizeof(entry), UI_W - 128, UI_SCALE_SM);
+        font_fit(entry, sizeof(entry), UI_W - 2 * UI_PAD - 32, UI_SCALE_SM);
         if (strncmp(entry, "ERROR", 5) == 0) {
-            font_draw(r, 64, y, UI_SCALE_SM, TXT_RED, entry);
+            font_draw(r, UI_PAD + 16, y, UI_SCALE_SM, TXT_RED, entry);
         } else if (strncmp(entry, "WARN", 4) == 0) {
-            font_draw(r, 64, y, UI_SCALE_SM, TXT_YELLOW, entry);
+            font_draw(r, UI_PAD + 16, y, UI_SCALE_SM, TXT_YELLOW, entry);
         } else {
-            font_draw(r, 64, y, UI_SCALE_SM, TXT_DIM, entry);
+            font_draw(r, UI_PAD + 16, y, UI_SCALE_SM, TXT_DIM, entry);
         }
         y += font_height(UI_SCALE_SM) + 6;
     }
@@ -652,10 +686,15 @@ static void draw_logs(SDL_Renderer* r)
 
 static void draw_footer(SDL_Renderer* r)
 {
+    const char* help = i18n_tr(STR_FOOTER_HELP);
+    int x = (UI_W - font_text_width(UI_SCALE_SM, help)) / 2;
+
+    if (x < UI_PAD) {
+        x = UI_PAD;
+    }
     fill_rect(r, 0, UI_H - UI_FOOTER_H, UI_W, UI_FOOTER_H, COL_PANEL);
     fill_rect(r, 0, UI_H - UI_FOOTER_H, UI_W, 2, COL_BORDER);
-    font_draw(r, 48, UI_H - UI_FOOTER_H + 18, UI_SCALE_SM, TXT_DIM,
-              "dpad select    X pause/resume    O stop    [ ] re-transfer    TRI details    OPTIONS exit");
+    font_draw(r, x, UI_H - UI_FOOTER_H + 18, UI_SCALE_SM, TXT_DIM, help);
 }
 
 /* Actions */
@@ -810,6 +849,7 @@ void ui_handle_button(int button)
 
 bool ui_init(SDL_Renderer* renderer)
 {
+    i18n_init();
     s_renderer = renderer;
     return font_init(renderer);
 }
@@ -848,7 +888,7 @@ void ui_frame(SDL_Renderer* r)
      * On a crashing console the last on-screen step plus uptime pinpoints
      * the dying subsystem in any phone video of the failure. */
     diag_hud(hud, sizeof(hud));
-    font_draw(r, 12, 6, UI_SCALE_SM, TXT_DIM, hud);
+    font_draw(r, UI_PAD, 6, UI_SCALE_SM, TXT_DIM, hud);
 
     SDL_RenderPresent(r);
 }
